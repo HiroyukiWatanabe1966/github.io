@@ -23,6 +23,7 @@ let idleAnimationMixer = null;
 let idleAnimationAction = null;
 let idleAnimationStarting = false;
 let idleAnimationRequestId = 0;
+let preloadedLessonVrmModels = {};
 
 const VRMA_BASE_URL = './assets/vrma/';
 const LESSON_ANIMATION_FILES = {
@@ -101,6 +102,10 @@ const LESSON_ROOT_MOTION_POSITION_EPSILON = 0.01;
 const LESSON_ROOT_MOTION_YAW_EPSILON = 0.01;
 const LESSON_ACTION_POSE_TRANSITION_MS = 500;
 const LESSON_HIP_HOP_POSE_TRANSITION_MS = 1000;
+const LESSON_EFFECT_START_EVENT = 'lesson-effect-start';
+const LESSON_EFFECT_READY_FRAME_COUNT = 2;
+const LESSON_EFFECT_READY_TIMEOUT_MS = 5000;
+const LESSON_ACTION_PRELOAD_LOOKAHEAD_STEPS = 2;
 const LESSON_AVATAR_BASE_URL = './assets/VRM/';
 const LESSON_AVATAR_MIN_ID = 0;
 const LESSON_AVATAR_MAX_ID = 5;
@@ -236,6 +241,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 	const startActionButton = document.getElementById('startActionButton');
 	const demoActionButton = document.getElementById('demoActionButton');
+	const demoShortActionButton = document.getElementById('demoShortActionButton');
 
 	if (startActionButton) {
 		startActionButton.addEventListener('click', () => {
@@ -254,9 +260,32 @@ window.addEventListener('DOMContentLoaded', () => {
 				return;
 			}
 
+			const settings = getLessonDemoActionSettings(window.lessonActionDemoSettings, 'lessonActionDemoSettings');
+			if (!settings) {
+				return;
+			}
+
 			startCharacterAction({
 				mode: 'demo',
-				settings: getLessonActionSettings(window.lessonActionDemoSettings)
+				settings: settings
+			});
+		});
+	}
+
+	if (demoShortActionButton) {
+		demoShortActionButton.addEventListener('click', () => {
+			if (characterAction) {
+				return;
+			}
+
+			const settings = getLessonDemoActionSettings(window.lessonActionDemoShortSettings, 'lessonActionDemoShortSettings');
+			if (!settings) {
+				return;
+			}
+
+			startCharacterAction({
+				mode: 'demo',
+				settings: settings
 			});
 		});
 	}
@@ -320,6 +349,7 @@ function startCharacterAction(options) {
 			return;
 		}
 
+		preloadUpcomingLessonSteps(0);
 		transitionToNextLessonStep(null, () => {
 			if (characterAction === startingAction && characterAction.stepIndex === -1) {
 				startNextLessonStep();
@@ -426,6 +456,10 @@ function startNextLessonStep() {
 	characterAction.activeStep = step;
 	step.startTime = performance.now();
 
+	if (step.type !== 'avatar') {
+		schedulePreloadUpcomingLessonSteps(characterAction.stepIndex + 1);
+	}
+
 	if (step.type === 'walkForward') {
 		playLessonVrmaAnimation('Walking', 'forward', () => {
 			completeLessonStep(step);
@@ -455,12 +489,15 @@ function startNextLessonStep() {
 	}
 
 	if (isLessonEffectStep(step)) {
-		step.effectElement = createLessonEffectElement(step);
+		step.effectElement = consumePreloadedLessonEffectElement(step) || createLessonEffectElement(step);
+		step.effectStarted = false;
+		step.effectStartCancel = prepareLessonEffectStepStart(step);
 		return;
 	}
 
 	if (step.type === 'avatar') {
 		changeLessonAvatar(step, () => {
+			preloadUpcomingLessonSteps(characterAction ? characterAction.stepIndex + 1 : 0);
 			completeLessonStep(step);
 		});
 		return;
@@ -801,7 +838,10 @@ function refreshCharacterActionBones() {
 }
 
 function finishCharacterAction() {
+	const finishedAction = characterAction;
+
 	stopLessonAnimation();
+	cleanupPreloadedLessonSteps(finishedAction);
 	characterAction = null;
 	lessonActionRunMode = null;
 	returnLessonCameraToStart();
@@ -837,9 +877,15 @@ function updateStepMoveLessonStep(step) {
 
 function updateEffectLessonStep(step) {
 	const durationMs = getNumber(step.durationMs, 1400);
-	const elapsed = performance.now() - step.startTime;
+
+	if (!step.effectStarted) {
+		updateLessonEffectWaitingPosition(step.effectElement);
+		return;
+	}
 
 	updateLessonEffectPosition(step.effectElement);
+
+	const elapsed = performance.now() - step.startTime;
 
 	if (elapsed >= durationMs) {
 		removeLessonEffectElement(step.effectElement);
@@ -866,6 +912,15 @@ function getLessonActionSettings(customSettings) {
 		avatar: custom.avatar !== undefined ? custom.avatar : defaults.avatar,
 		sequence: Array.isArray(custom.sequence) ? custom.sequence : defaults.sequence
 	};
+}
+
+function getLessonDemoActionSettings(customSettings, settingsName) {
+	if (!customSettings) {
+		console.warn(settingsName + ' is not defined. Demo sequence was not started.');
+		return null;
+	}
+
+	return getLessonActionSettings(customSettings);
 }
 
 function normalizeLessonSequence(sequence) {
@@ -1126,6 +1181,406 @@ function createLessonEffectElement(step) {
 	return createLessonHologramScanEffect(color, durationMs);
 }
 
+function schedulePreloadUpcomingLessonSteps(startIndex) {
+	const action = characterAction;
+
+	if (!action) {
+		return;
+	}
+
+	const schedule = typeof requestAnimationFrame === 'function'
+		? requestAnimationFrame
+		: (callback) => setTimeout(callback, 0);
+
+	schedule(() => {
+		if (characterAction === action) {
+			preloadUpcomingLessonSteps(startIndex);
+		}
+	});
+}
+
+function preloadUpcomingLessonSteps(startIndex) {
+	if (!characterAction || !Array.isArray(characterAction.sequence)) {
+		return;
+	}
+
+	if (startIndex >= characterAction.sequence.length) {
+		preloadLessonAnimationClip(LESSON_IDLE_ANIMATION_NAME);
+		return;
+	}
+
+	const endIndex = Math.min(
+		characterAction.sequence.length,
+		startIndex + LESSON_ACTION_PRELOAD_LOOKAHEAD_STEPS
+	);
+
+	for (let index = startIndex; index < endIndex; index += 1) {
+		const step = characterAction.sequence[index];
+
+		preloadLessonStepAssets(step);
+
+		if (step && step.type === 'avatar') {
+			break;
+		}
+	}
+}
+
+function preloadLessonStepAssets(step) {
+	if (!step) {
+		preloadLessonAnimationClip(LESSON_IDLE_ANIMATION_NAME);
+		return;
+	}
+
+	getLessonStepAnimationDependencies(step).forEach((animationName) => {
+		preloadLessonAnimationClip(animationName);
+	});
+
+	if (isLessonEffectStep(step)) {
+		preloadLessonEffectStep(step);
+	}
+
+	if (step.type === 'avatar') {
+		preloadLessonAvatarStep(step);
+	}
+}
+
+function getLessonStepAnimationDependencies(step) {
+	if (!step) {
+		return [LESSON_IDLE_ANIMATION_NAME];
+	}
+
+	if (step.type === 'speak') {
+		return getLessonSpeakWaitMode(step) === 1 ? [LESSON_SPEAK_ANIMATION_NAME] : [];
+	}
+
+	if (isLessonBasicActionStartPoseStep(step)) {
+		return [LESSON_IDLE_ANIMATION_NAME];
+	}
+
+	if (step.type === 'walkForward' || step.type === 'walkBack') {
+		return ['Walking'];
+	}
+
+	if (step.type === 'vrmaAnimation') {
+		return [step.animation];
+	}
+
+	if (step.type === 'avatar') {
+		return [LESSON_IDLE_ANIMATION_NAME];
+	}
+
+	return [];
+}
+
+function preloadLessonAnimationClip(animationName) {
+	const resolvedName = getLessonAnimationName(animationName);
+
+	if (!resolvedName || !currentVrm || !currentVrm.scene) {
+		return Promise.resolve(null);
+	}
+
+	const preloadVrm = currentVrm;
+
+	return ensureLessonAnimationClip(resolvedName)
+		.then((clip) => {
+			if (currentVrm === preloadVrm) {
+				warmUpLessonAnimationClip(clip, preloadVrm);
+			}
+
+			return clip;
+		})
+		.catch((error) => {
+			console.warn('Failed to preload lesson animation:', resolvedName, error);
+			return null;
+		});
+}
+
+function warmUpLessonAnimationClip(clip, vrm) {
+	if (!clip || !vrm || !vrm.scene) {
+		return;
+	}
+
+	clip.userData = clip.userData || {};
+
+	if (clip.userData.lessonPreparedForVrm === vrm) {
+		return;
+	}
+
+	const mixer = new THREE.AnimationMixer(vrm.scene);
+	const action = mixer.clipAction(clip);
+
+	action.setLoop(THREE.LoopOnce, 1);
+	action.clampWhenFinished = true;
+	action.enabled = true;
+	action.paused = true;
+	action.play();
+	action.stop();
+	mixer.stopAllAction();
+	mixer.uncacheRoot(vrm.scene);
+	clip.userData.lessonPreparedForVrm = vrm;
+}
+
+function preloadLessonEffectStep(step) {
+	if (
+		!step ||
+		step.preloadedEffectElement ||
+		step.effectElement ||
+		step.effectPreloadPromise
+	) {
+		return step && step.effectPreloadPromise ? step.effectPreloadPromise : Promise.resolve(null);
+	}
+
+	const effectElement = createLessonEffectElement(step);
+
+	step.preloadedEffectElement = effectElement;
+	updateLessonEffectWaitingPosition(effectElement);
+
+	step.effectPreloadPromise = new Promise((resolve) => {
+		step.effectPreloadCancel = waitForLessonEffectReady(effectElement, () => {
+			if (step.preloadedEffectElement === effectElement) {
+				warmUpLessonEffectRender(effectElement);
+				updateLessonEffectWaitingPosition(effectElement);
+			}
+
+			resolve(effectElement);
+		});
+	});
+
+	return step.effectPreloadPromise;
+}
+
+function consumePreloadedLessonEffectElement(step) {
+	if (!step || !step.preloadedEffectElement) {
+		return null;
+	}
+
+	const effectElement = step.preloadedEffectElement;
+
+	if (step.effectPreloadCancel) {
+		step.effectPreloadCancel();
+	}
+
+	step.preloadedEffectElement = null;
+	step.effectPreloadCancel = null;
+	step.effectPreloadPromise = null;
+
+	return effectElement;
+}
+
+function preloadLessonAvatarStep(step) {
+	const nextSrc = getLessonAvatarSrc(step.avatar, step.avatarId, step.id, step.number, step.src);
+
+	if (!nextSrc) {
+		return Promise.resolve(null);
+	}
+
+	return ensureLessonVrmModelPrepared(nextSrc)
+		.catch((error) => {
+			console.warn('Failed to preload lesson avatar:', nextSrc, error);
+			return null;
+		});
+}
+
+function cleanupPreloadedLessonSteps(action) {
+	if (!action || !Array.isArray(action.sequence)) {
+		return;
+	}
+
+	action.sequence.forEach((step) => {
+		if (!step) {
+			return;
+		}
+
+		if (step.effectPreloadCancel) {
+			step.effectPreloadCancel();
+			step.effectPreloadCancel = null;
+		}
+
+		if (step.preloadedEffectElement) {
+			removeLessonEffectElement(step.preloadedEffectElement);
+			step.preloadedEffectElement = null;
+		}
+
+		step.effectPreloadPromise = null;
+	});
+}
+
+function prepareLessonEffectStepStart(step) {
+	const effectElement = step.effectElement;
+
+	updateLessonEffectWaitingPosition(effectElement);
+
+	return waitForLessonEffectReady(effectElement, () => {
+		if (
+			!characterAction ||
+			characterAction.activeStep !== step ||
+			step.effectElement !== effectElement ||
+			step.completing
+		) {
+			return;
+		}
+
+		warmUpLessonEffectRender(effectElement);
+		updateLessonEffectPosition(effectElement);
+		step.startTime = performance.now();
+		step.effectStarted = true;
+		step.effectStartCancel = null;
+		startLessonEffectAnimations(effectElement);
+	});
+}
+
+function waitForLessonEffectReady(element, onReady) {
+	let cancelled = false;
+	let finished = false;
+	let timeoutId = null;
+	let cancelFrameWait = null;
+	let remaining = 0;
+	const listeners = [];
+	const pendingElements = getLessonEffectPendingLoadElements(element);
+
+	function cleanupListeners() {
+		if (timeoutId !== null) {
+			clearTimeout(timeoutId);
+			timeoutId = null;
+		}
+
+		while (listeners.length > 0) {
+			const listener = listeners.pop();
+			listener.element.removeEventListener('loaded', listener.handler);
+		}
+	}
+
+	function finish() {
+		if (cancelled || finished) {
+			return;
+		}
+
+		finished = true;
+		cleanupListeners();
+		cancelFrameWait = waitLessonEffectFrames(LESSON_EFFECT_READY_FRAME_COUNT, () => {
+			if (!cancelled) {
+				onReady();
+			}
+		});
+	}
+
+	if (pendingElements.length === 0) {
+		finish();
+	} else {
+		remaining = pendingElements.length;
+		pendingElements.forEach((pendingElement) => {
+			const handler = (event) => {
+				if (event && event.target !== pendingElement) {
+					return;
+				}
+
+				remaining -= 1;
+
+				if (remaining <= 0) {
+					finish();
+				}
+			};
+
+			listeners.push({ element: pendingElement, handler: handler });
+			pendingElement.addEventListener('loaded', handler, { once: true });
+
+			if (pendingElement.hasLoaded) {
+				handler({ target: pendingElement });
+			}
+		});
+		timeoutId = setTimeout(finish, LESSON_EFFECT_READY_TIMEOUT_MS);
+	}
+
+	return () => {
+		cancelled = true;
+		cleanupListeners();
+
+		if (cancelFrameWait) {
+			cancelFrameWait();
+			cancelFrameWait = null;
+		}
+	};
+}
+
+function getLessonEffectPendingLoadElements(element) {
+	return collectLessonEffectElements(element).filter((target) => {
+		if (!target || !target.tagName) {
+			return false;
+		}
+
+		return target.tagName.toLowerCase().indexOf('a-') === 0 && !target.hasLoaded;
+	});
+}
+
+function collectLessonEffectElements(element) {
+	if (!element) {
+		return [];
+	}
+
+	const elements = [element];
+
+	if (typeof element.querySelectorAll === 'function') {
+		Array.prototype.push.apply(elements, Array.from(element.querySelectorAll('*')));
+	}
+
+	return elements;
+}
+
+function waitLessonEffectFrames(frameCount, onReady) {
+	let cancelled = false;
+	let frameId = null;
+	const requestFrame = typeof requestAnimationFrame === 'function'
+		? requestAnimationFrame
+		: (callback) => setTimeout(callback, 16);
+	const cancelFrame = typeof cancelAnimationFrame === 'function'
+		? cancelAnimationFrame
+		: clearTimeout;
+
+	function waitNext(remainingFrames) {
+		if (cancelled) {
+			return;
+		}
+
+		if (remainingFrames <= 0) {
+			onReady();
+			return;
+		}
+
+		frameId = requestFrame(() => {
+			frameId = null;
+			waitNext(remainingFrames - 1);
+		});
+	}
+
+	waitNext(Math.max(0, frameCount));
+
+	return () => {
+		cancelled = true;
+
+		if (frameId !== null) {
+			cancelFrame(frameId);
+			frameId = null;
+		}
+	};
+}
+
+function startLessonEffectAnimations(element) {
+	if (element && element.style) {
+		element.style.animationPlayState = 'running';
+	}
+
+	collectLessonEffectElements(element).forEach((target) => {
+		if (typeof target.emit === 'function') {
+			target.emit(LESSON_EFFECT_START_EVENT);
+			return;
+		}
+
+		if (typeof target.dispatchEvent === 'function') {
+			target.dispatchEvent(new Event(LESSON_EFFECT_START_EVENT));
+		}
+	});
+}
+
 function getLessonEffectType(step) {
 	if (step && (step.type === 'effect1' || step.type === 'effect2')) {
 		return step.type;
@@ -1143,7 +1598,7 @@ function createLessonHologramScanEffect(color, durationMs) {
 
 	const scanDuration = Math.max(durationMs, 900);
 
-	root.setAttribute('animation__spin', 'property: rotation; to: 0 360 0; dur: ' + scanDuration + '; easing: linear');
+	root.setAttribute('animation__spin', getLessonDelayedAnimationAttribute('property: rotation; to: 0 360 0; dur: ' + scanDuration + '; easing: linear'));
 
 	createLessonAframeElement('a-light', {
 		light: 'type: point; color: ' + color + '; intensity: 1.8; distance: 3.8',
@@ -1216,6 +1671,7 @@ function createLessonScreenFallbackEffect(color) {
 	const element = document.createElement('div');
 	element.className = 'lesson-effect-overlay';
 	element.style.setProperty('--lesson-effect-color', color || '#60d8ff');
+	element.style.animationPlayState = 'paused';
 	document.body.appendChild(element);
 	updateLessonEffectPosition(element);
 
@@ -1242,6 +1698,20 @@ function updateLessonEffectPosition(element) {
 	element.style.visibility = 'visible';
 	element.style.left = screenPosition.x + 'px';
 	element.style.top = screenPosition.y + 'px';
+}
+
+function updateLessonEffectWaitingPosition(element) {
+	if (!element) {
+		return;
+	}
+
+	if (element.dataset && element.dataset.lessonEffectSpace === 'world') {
+		updateLessonWorldEffectPosition(element, { hidden: true });
+		return;
+	}
+
+	updateLessonEffectPosition(element);
+	element.style.visibility = 'hidden';
 }
 
 function createLessonEnergyBurstEffect(color, durationMs) {
@@ -1396,7 +1866,11 @@ function createLessonAframeElement(tagName, attributes, parent) {
 	const element = document.createElement(tagName);
 
 	Object.keys(attributes).forEach((name) => {
-		element.setAttribute(name, attributes[name]);
+		const value = name.indexOf('animation__') === 0
+			? getLessonDelayedAnimationAttribute(attributes[name])
+			: attributes[name];
+
+		element.setAttribute(name, value);
 	});
 
 	parent.appendChild(element);
@@ -1404,11 +1878,31 @@ function createLessonAframeElement(tagName, attributes, parent) {
 	return element;
 }
 
+function getLessonDelayedAnimationAttribute(value) {
+	if (typeof value !== 'string') {
+		return value;
+	}
+
+	const hasAutoplay = /(^|;)\s*autoplay\s*:/i.test(value);
+	const hasStartEvents = /(^|;)\s*startEvents\s*:/i.test(value);
+	const parts = [value];
+
+	if (!hasAutoplay) {
+		parts.push('autoplay: false');
+	}
+
+	if (!hasStartEvents) {
+		parts.push('startEvents: ' + LESSON_EFFECT_START_EVENT);
+	}
+
+	return parts.join('; ');
+}
+
 function getLessonEffectMaterial(color, opacity) {
 	return 'color: ' + (color || '#60d8ff') + '; shader: flat; transparent: true; opacity: ' + opacity + '; side: double';
 }
 
-function updateLessonWorldEffectPosition(element) {
+function updateLessonWorldEffectPosition(element, options) {
 	if (!element.object3D) {
 		return;
 	}
@@ -1420,8 +1914,40 @@ function updateLessonWorldEffectPosition(element) {
 		return;
 	}
 
-	element.object3D.visible = true;
+	element.object3D.visible = !(options && options.hidden);
 	element.object3D.position.copy(worldPosition);
+}
+
+function warmUpLessonEffectRender(element) {
+	if (
+		!element ||
+		!element.dataset ||
+		element.dataset.lessonEffectSpace !== 'world' ||
+		!element.object3D
+	) {
+		return;
+	}
+
+	const sceneEl = element.sceneEl || (currentVrmEntity && currentVrmEntity.sceneEl) || document.querySelector('a-scene');
+	const cameraEl = getLessonCameraElement();
+	const renderer = sceneEl && sceneEl.renderer;
+	const camera = cameraEl && cameraEl.object3D;
+
+	if (!renderer || !camera || typeof renderer.compile !== 'function') {
+		return;
+	}
+
+	const wasVisible = element.object3D.visible;
+
+	updateLessonWorldEffectPosition(element);
+
+	try {
+		renderer.compile(sceneEl.object3D, camera);
+	} catch (error) {
+		console.warn('Failed to warm up lesson effect renderer:', error);
+	}
+
+	element.object3D.visible = wasVisible;
 }
 
 function getLessonEffectWorldPosition(anchor) {
@@ -3031,6 +3557,7 @@ function stopCharacterAction() {
 
 	const activeStep = characterAction.activeStep;
 	cleanupLessonActiveStep(activeStep);
+	cleanupPreloadedLessonSteps(characterAction);
 	cancelLessonSpeak();
 	stopLessonAnimation();
 	stopLessonIdleAnimation({ resetPose: true });
@@ -3047,6 +3574,11 @@ function cleanupLessonActiveStep(step) {
 		return;
 	}
 
+	if (step.effectStartCancel) {
+		step.effectStartCancel();
+		step.effectStartCancel = null;
+	}
+
 	if (step.effectElement) {
 		removeLessonEffectElement(step.effectElement);
 		step.effectElement = null;
@@ -3056,6 +3588,7 @@ function cleanupLessonActiveStep(step) {
 function updateLessonActionButtons() {
 	const startButton = document.getElementById('startActionButton');
 	const demoButton = document.getElementById('demoActionButton');
+	const demoShortButton = document.getElementById('demoShortActionButton');
 
 	if (startButton) {
 		startButton.textContent = characterAction
@@ -3065,6 +3598,10 @@ function updateLessonActionButtons() {
 
 	if (demoButton) {
 		demoButton.disabled = !!characterAction;
+	}
+
+	if (demoShortButton) {
+		demoShortButton.disabled = !!characterAction;
 	}
 }
 
@@ -3331,6 +3868,12 @@ function ensureLessonAnimationClip(animationName) {
 				reject(error);
 			});
 	});
+
+	vrmaAnimationClipPromises[resolvedName] = vrmaAnimationClipPromises[resolvedName]
+		.catch((error) => {
+			delete vrmaAnimationClipPromises[resolvedName];
+			throw error;
+		});
 
 	return vrmaAnimationClipPromises[resolvedName];
 }
@@ -3803,6 +4346,188 @@ function isCurrentAvatarZ() {
 	return /(^|[/\\])Avatar_z\.vrm(?:[?#].*)?$/i.test(currentVrmModelUrl || '');
 }
 
+function ensureLessonVrmModelPrepared(src) {
+	const modelUrl = getLessonResolvedVrmModelUrl(src);
+
+	if (!modelUrl) {
+		return Promise.resolve(null);
+	}
+
+	if ((currentVrmModelUrl === modelUrl) && currentVrm) {
+		return Promise.resolve(currentVrm);
+	}
+
+	if (preloadedLessonVrmModels[modelUrl]) {
+		return preloadedLessonVrmModels[modelUrl].promise;
+	}
+
+	const entry = {
+		promise: loadLessonVrmModel(modelUrl)
+			.then((vrm) => {
+				entry.vrm = vrm;
+				return vrm;
+			})
+			.catch((error) => {
+				delete preloadedLessonVrmModels[modelUrl];
+				throw error;
+			}),
+		vrm: null
+	};
+
+	preloadedLessonVrmModels[modelUrl] = entry;
+
+	return entry.promise;
+}
+
+function getLessonPreparedVrmModelPromise(modelUrl) {
+	const entry = preloadedLessonVrmModels[modelUrl];
+
+	return entry ? entry.promise : null;
+}
+
+function forgetLessonPreparedVrmModel(modelUrl) {
+	if (modelUrl && preloadedLessonVrmModels[modelUrl]) {
+		delete preloadedLessonVrmModels[modelUrl];
+	}
+}
+
+function getLessonResolvedVrmModelUrl(src) {
+	const entity = getLessonVrmEntity();
+	const component = entity && entity.components ? entity.components['vrm-model'] : null;
+
+	if (component && typeof component.resolveAssetUrl === 'function') {
+		return component.resolveAssetUrl(src);
+	}
+
+	if (!src) {
+		return '';
+	}
+
+	if (src.charAt(0) === '#') {
+		const asset = document.querySelector(src);
+
+		if (asset) {
+			return asset.getAttribute('src');
+		}
+	}
+
+	return src;
+}
+
+function loadLessonVrmModel(modelUrl) {
+	if (!THREE.GLTFLoader) {
+		return Promise.reject(new Error('THREE.GLTFLoader is not loaded.'));
+	}
+
+	if (!window.THREE_VRM || !window.THREE_VRM.VRMLoaderPlugin) {
+		return Promise.reject(new Error('three-vrm is not loaded.'));
+	}
+
+	return new Promise((resolve, reject) => {
+		const loader = new THREE.GLTFLoader();
+		loader.register((parser) => new window.THREE_VRM.VRMLoaderPlugin(parser));
+		const fileLoader = new THREE.FileLoader(loader.manager);
+
+		fileLoader.setResponseType('arraybuffer');
+		fileLoader.load(
+			modelUrl,
+			(arrayBuffer) => {
+				loader.parse(arrayBuffer, getBasePath(modelUrl), (gltf) => {
+					const vrm = gltf.userData.vrm;
+
+					if (!vrm) {
+						reject(new Error('VRM data was not found.'));
+						return;
+					}
+
+					prepareLessonVrmModel(vrm);
+					warmUpLessonVrmRender(vrm);
+					resolve(vrm);
+				}, reject);
+			},
+			(progress) => {
+				if (progress.total > 0) {
+					const percent = Math.round((progress.loaded / progress.total) * 100);
+					console.log('Loading VRM... ' + percent + '%');
+				}
+			},
+			reject
+		);
+	});
+}
+
+function prepareLessonVrmModel(vrm) {
+	if (!vrm || !vrm.scene || vrm.scene.userData.lessonVrmPrepared) {
+		return;
+	}
+
+	if (window.THREE_VRM.VRMUtils && window.THREE_VRM.VRMUtils.rotateVRM0) {
+		window.THREE_VRM.VRMUtils.rotateVRM0(vrm);
+	}
+
+	normalizeLessonVrmModel(vrm.scene);
+
+	vrm.scene.traverse((object) => {
+		object.frustumCulled = false;
+	});
+
+	vrm.scene.userData.lessonVrmPrepared = true;
+}
+
+function normalizeLessonVrmModel(model) {
+	model.updateMatrixWorld(true);
+
+	const box = new THREE.Box3().setFromObject(model);
+	const size = box.getSize(new THREE.Vector3());
+	const center = box.getCenter(new THREE.Vector3());
+	const targetHeight = 1.6;
+
+	if (!Number.isFinite(size.y) || size.y === 0) {
+		return;
+	}
+
+	const scale = targetHeight / size.y;
+
+	model.scale.setScalar(scale);
+	model.position.x -= center.x * scale;
+	model.position.y -= box.min.y * scale;
+	model.position.z -= center.z * scale;
+}
+
+function warmUpLessonVrmRender(vrm) {
+	if (!vrm || !vrm.scene) {
+		return;
+	}
+
+	const sceneEl = currentVrmEntity && currentVrmEntity.sceneEl
+		? currentVrmEntity.sceneEl
+		: document.querySelector('a-scene');
+	const cameraEl = getLessonCameraElement();
+	const renderer = sceneEl && sceneEl.renderer;
+	const camera = cameraEl && cameraEl.object3D;
+
+	if (!sceneEl || !sceneEl.object3D || !renderer || !camera || typeof renderer.compile !== 'function') {
+		return;
+	}
+
+	const model = vrm.scene;
+	const previousParent = model.parent;
+
+	sceneEl.object3D.add(model);
+
+	try {
+		renderer.compile(sceneEl.object3D, camera);
+	} catch (error) {
+		console.warn('Failed to warm up lesson avatar renderer:', error);
+	}
+
+	sceneEl.object3D.remove(model);
+
+	if (previousParent) {
+		previousParent.add(model);
+	}
+}
+
 AFRAME.registerComponent('vrm-model', {
 	schema: {
 		src: { type: 'string' }
@@ -3900,88 +4625,68 @@ AFRAME.registerComponent('vrm-model', {
 			this.el.setAttribute('vrm-model', 'src', syncAttributeSrc);
 		}
 
-		const loader = new THREE.GLTFLoader();
-		loader.register((parser) => new window.THREE_VRM.VRMLoaderPlugin(parser));
-		const fileLoader = new THREE.FileLoader(loader.manager);
-		fileLoader.setResponseType('arraybuffer');
+		const preparedPromise = getLessonPreparedVrmModelPromise(modelUrl);
+		const modelPromise = preparedPromise || loadLessonVrmModel(modelUrl);
 
-		fileLoader.load(
-			modelUrl,
-			(arrayBuffer) => {
-				loader.parse(arrayBuffer, this.getBasePath(modelUrl), (gltf) => {
-					if (loadId !== this.loadId) {
-						return;
-					}
-
-					const vrm = gltf.userData.vrm;
-
-					if (!vrm) {
-						console.error('VRM data was not found in the loaded file.');
-						this.loadingUrl = null;
-						this.el.emit('vrm-load-error', { src: modelUrl, error: new Error('VRM data was not found.') });
-						return;
-					}
-
-					if (window.THREE_VRM.VRMUtils && window.THREE_VRM.VRMUtils.rotateVRM0) {
-						window.THREE_VRM.VRMUtils.rotateVRM0(vrm);
-					}
-
-					const previousModel = this.model;
-					const nextModel = vrm.scene;
-
-					this.normalizeModel(nextModel);
-
-					nextModel.traverse((object) => {
-						object.frustumCulled = false;
-					});
-
-					stopLessonIdleAnimation({ resetPose: true });
-
-					if (previousModel) {
-						this.el.object3D.remove(previousModel);
-					}
-
-					this.vrm = vrm;
-					currentVrm = vrm;
-					currentVrmEntity = this.el;
-					currentVrmModelUrl = modelUrl;
-					this.model = nextModel;
-					this.loadingUrl = null;
-					resetWalkAnimation();
-					refreshCharacterActionBones();
-
-					this.el.object3D.add(this.model);
-					this.el.emit('vrm-loaded', { vrm: vrm });
-					if (!characterAction) {
-						startLowerArmsAction();
-						startLessonIdleAnimation();
-					}
-				}, (error) => {
-					if (loadId !== this.loadId) {
-						return;
-					}
-
-					this.loadingUrl = null;
-					console.error('Failed to parse VRM model:', error);
-					this.el.emit('vrm-load-error', { src: modelUrl, error: error });
-				});
-			},
-			(progress) => {
-				if (progress.total > 0) {
-					const percent = Math.round((progress.loaded / progress.total) * 100);
-					console.log('Loading VRM... ' + percent + '%');
-				}
-			},
-			(error) => {
+		modelPromise
+			.then((vrm) => {
 				if (loadId !== this.loadId) {
 					return;
 				}
 
+				forgetLessonPreparedVrmModel(modelUrl);
+				this.applyLoadedVrmModel(vrm, modelUrl, loadId);
+			})
+			.catch((error) => {
+				if (loadId !== this.loadId) {
+					return;
+				}
+
+				forgetLessonPreparedVrmModel(modelUrl);
 				this.loadingUrl = null;
 				console.error('Failed to load VRM model:', error);
 				this.el.emit('vrm-load-error', { src: modelUrl, error: error });
-			}
-		);
+			});
+	},
+
+	applyLoadedVrmModel: function (vrm, modelUrl, loadId) {
+		if (loadId !== this.loadId) {
+			return;
+		}
+
+		if (!vrm || !vrm.scene) {
+			this.loadingUrl = null;
+			this.el.emit('vrm-load-error', { src: modelUrl, error: new Error('VRM data was not found.') });
+			return;
+		}
+
+		prepareLessonVrmModel(vrm);
+
+		const previousModel = this.model;
+		const nextModel = vrm.scene;
+
+		stopLessonIdleAnimation({ resetPose: true });
+
+		if (previousModel) {
+			this.el.object3D.remove(previousModel);
+		}
+
+		this.vrm = vrm;
+		currentVrm = vrm;
+		currentVrmEntity = this.el;
+		currentVrmModelUrl = modelUrl;
+		this.model = nextModel;
+		this.loadingUrl = null;
+		resetWalkAnimation();
+		refreshCharacterActionBones();
+
+		this.el.object3D.add(this.model);
+		this.el.emit('vrm-loaded', { vrm: vrm });
+
+		if (!characterAction) {
+			startLowerArmsAction();
+			startLessonIdleAnimation();
+		}
 	},
 
 	resolveAssetUrl: function (src) {

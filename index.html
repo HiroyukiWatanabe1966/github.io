@@ -4,7 +4,8 @@
 	<meta charset="UTF-8"/>
 	<style>
 		#startActionButton,
-		#demoActionButton {
+		#demoActionButton,
+		#demoShortActionButton {
 			position: fixed;
 			bottom: 24px;
 			z-index: 10;
@@ -23,7 +24,11 @@
 		#demoActionButton {
 			left: 24px;
 		}
-		#demoActionButton:disabled {
+		#demoShortActionButton {
+			left: 160px;
+		}
+		#demoActionButton:disabled,
+		#demoShortActionButton:disabled {
 			opacity: 0.45;
 			cursor: not-allowed;
 		}
@@ -34,10 +39,12 @@
 	<script src="https://unpkg.com/aframe-environment-component/dist/aframe-environment-component.min.js"></script>
 	<script src="./lesson_actions.js"></script>
 	<script src="./lesson_actions_demo.js"></script>
+	<script src="./lesson_actions_demo_short.js"></script>
 	<script src="./main.js"></script>
 </head>
 <body>
-	<button id="demoActionButton" type="button">Demo</button>
+	<button id="demoActionButton" type="button">Demo(Full)</button>
+	<button id="demoShortActionButton" type="button">Demo(Short)</button>
 	<button id="startActionButton" type="button">Start Action</button>
 	<a-scene stats loading-screen="dotsColor: gray; backgroundColor: lightgray">
 		<a-assets>
