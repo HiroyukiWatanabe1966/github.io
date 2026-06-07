@@ -1,11 +1,11 @@
 # AI 3D Character Action Control 機能仕様
-2026/5/1
+2026/6/8
 
 ## 1. システム概要
 
-このシステムは、ブラウザ上の 3D 空間に VRM アバターを表示し、`Start Action` ボタンであらかじめ定義した動作シーケンスを再生する教材用アプリケーションです。画面左下の `Demo` ボタンでは、基本アクションと基本アニメーションを一通り紹介するデモシーケンスを再生できます。
+このシステムは、ブラウザ上の 3D 空間に VRM アバターを表示し、`Start Action` ボタンであらかじめ定義した動作シーケンスを再生する教材用アプリケーションです。画面左下の `Demo(Full)` ボタンと `Demo(Short)` ボタンでは、基本アクションと基本アニメーションを紹介するデモシーケンスを再生できます。
 
-受講者は主に `lesson_actions.js` を編集し、アバター、セリフ、歩行、ジャンプ、ダンス、エフェクトなどを組み合わせて、キャラクターの一連の演出を作成します。`index.html` と `main.js` は、3D 表示、VRM 読み込み、VRMA モーション再生、音声読み上げ、吹き出し表示、カメラ追従などの実行基盤を担当します。
+受講者は主に `lesson_actions.js` を編集し、アバター、セリフ、歩行、ジャンプ、ダンス、エフェクトなどを組み合わせて、キャラクターの一連の演出を作成します。`index.html` と `main.js` は、3D 表示、VRM 読み込み、VRMA モーション再生、次アクションの先読み、音声読み上げ、吹き出し表示、カメラ追従などの実行基盤を担当します。
 
 ## 2. ファイル構成
 
@@ -13,14 +13,15 @@
 | --- | --- |
 | `index.html` | ブラウザで開くメイン画面。A-Frame のシーン、カメラ、ライト、アバター表示位置、開始ボタン、外部ライブラリ読み込みを定義します。 |
 | `lesson_actions.js` | 授業・体験用の編集対象ファイル。`window.lessonActionSettings` にアバター番号、デフォルトエフェクト色、動作シーケンスを書きます。 |
-| `lesson_actions_demo.js` | `Demo` ボタンで実行するデモ用ファイル。`window.lessonActionDemoSettings` に、コマンド紹介用のアバター番号、デフォルトエフェクト色、動作シーケンスを書きます。 |
+| `lesson_actions_demo.js` | `Demo(Full)` ボタンで実行するデモ用ファイル。`window.lessonActionDemoSettings` に、コマンド紹介用のアバター番号、デフォルトエフェクト色、動作シーケンスを書きます。 |
+| `lesson_actions_demo_short.js` | `Demo(Short)` ボタンで実行する短縮デモ用ファイル。`window.lessonActionDemoShortSettings` に、短縮デモ用のアバター番号、デフォルトエフェクト色、動作シーケンスを書きます。 |
 | `lesson_actions_original.js` | 初期状態のサンプル設定。編集前の内容を確認したい場合の参照用です。 |
-| `main.js` | 実行ロジック本体。VRM/VRMA 読み込み、動作シーケンス再生、音声読み上げ、吹き出し、カメラ追従、アニメーション変換を担当します。 |
+| `main.js` | 実行ロジック本体。VRM/VRMA 読み込み、次アクションの先読み、動作シーケンス再生、音声読み上げ、吹き出し、カメラ追従、アニメーション変換を担当します。 |
 | `.vscode/settings.json` | Live Server のホストとポート設定です。現在は `0.0.0.0:5500` で他端末からアクセスできる設定です。 |
 | `assets/VRM/` | 表示できる VRM アバターを格納します。`Avatar_0.vrm` から `Avatar_5.vrm`、`Avatar_z.vrm` を利用できます。 |
 | `assets/VRM/VRMキャラクタ一覧.jpg` | アバター確認用の画像です。実行時には読み込まれません。 |
 | `assets/vrma/` | 実行時に読み込む VRMA モーションを格納します。`main.js` の `LESSON_ANIMATION_FILES` に登録されたファイルだけがシーケンスから直接指定できます。 |
-| `assets/stage/` | 背景ステージ用の GLB モデルを格納します。現在は `corporate_event_stage_1k.glb` を読み込みます。 |
+| `assets/stage/` | 背景ステージ用の GLB モデルを格納します。現在は `music_stage.glb` を読み込みます。 |
 | `assets/fbx/` | 元モーション素材の FBX ファイル群です。実行時は通常 `assets/vrma/` の VRMA を使用します。 |
 | `assets/VRMA_MotionPack/` | 追加モーションパックと説明ファイルです。`VRMA_01.vrma` から `VRMA_07.vrma` は英語のtype名にリネームしたコピーを `assets/vrma/` に配置し、`main.js` から直接指定できるようにしています。 |
 
@@ -31,19 +32,20 @@
 | 要素 | 内容 |
 | --- | --- |
 | `<button id="startActionButton">` | 画面下中央に表示される開始・停止ボタンです。未実行時は `Start Action`、通常シーケンス実行中は `Stop`、デモ実行中は `Stop Demo` と表示されます。 |
-| `<button id="demoActionButton">` | 画面左下に表示されるデモ開始ボタンです。クリックすると `lesson_actions_demo.js` のシーケンス再生が始まります。シーケンス実行中は無効化されます。 |
+| `<button id="demoActionButton">` | 画面左下に `Demo(Full)` と表示されるデモ開始ボタンです。クリックすると `lesson_actions_demo.js` のシーケンス再生が始まります。シーケンス実行中は無効化されます。 |
+| `<button id="demoShortActionButton">` | `Demo(Full)` の右横に `Demo(Short)` と表示される短縮デモ開始ボタンです。クリックすると `lesson_actions_demo_short.js` のシーケンス再生が始まります。シーケンス実行中は無効化されます。 |
 | `<a-scene stats ...>` | A-Frame の 3D シーン全体です。読み込み中画面とフレームレート統計表示が有効です。 |
 | `<a-assets>` | ステージGLBなど、シーンで使う外部アセットを事前読み込みします。 |
-| `<a-asset-item id="stageModel" ...>` | `assets/stage/corporate_event_stage_1k.glb` をステージモデルとして登録します。 |
+| `<a-asset-item id="stageModel" ...>` | `assets/stage/music_stage.glb` をステージモデルとして登録します。 |
 | `<a-sky color="#111111">` | ステージ背景に合わせて暗い背景色を設定します。 |
-| `<a-entity environment="preset: none; lighting: none;">` | A-Frame environment component の背景生成を使わない設定です。ライティングは独自ライトを使うため `none` です。 |
+| `<a-entity environment="preset: default; lighting: none;">` | A-Frame environment component の標準背景を使う設定です。ライティングは独自ライトを使うため `none` です。 |
 | `<a-entity gltf-model="#stageModel" ...>` | 登録した GLB ステージモデルをシーンに配置します。 |
 | ambient light | 全体を弱く照らす環境光です。 |
 | directional light | 斜め上から当たる主光源です。キャラクターの立体感を出します。 |
 | `<a-entity vrm-model="...">` | VRM アバターを読み込むエンティティです。初期 `src` はありますが、起動時は `lesson_actions.js` の `avatar` 設定が優先されます。 |
 | `<a-camera id="my_camera">` | 視点カメラです。シーケンス再生中はキャラクターの顔や体の向きに合わせて自動追従します。 |
 
-`environment` の `preset` を変更すると、背景や地面の雰囲気を切り替えられます。ただし現在は GLB のステージモデルを背景として使うため、`preset: none` にしています。`lighting: none` は、environment component 側の自動ライトを使わず、このアプリで定義している ambient light と directional light を使う指定です。
+`environment` の `preset` を変更すると、背景や地面の雰囲気を切り替えられます。現在は `preset: default` で標準背景を使い、GLB のステージモデルを重ねて表示しています。`lighting: none` は、environment component 側の自動ライトを使わず、このアプリで定義している ambient light と directional light を使う指定です。
 
 | `preset` | 簡単な説明 |
 | --- | --- |
@@ -95,15 +97,15 @@ Live Server などのローカル HTTP サーバで開くことを推奨しま�
 
 ボタン動作:
 
-| 状態 | `Start Action` ボタン | `Demo` ボタン |
-| --- | --- | --- |
-| 未実行 | `Start Action` と表示されます。クリックすると `lesson_actions.js` のシーケンスを開始します。 | `Demo` と表示されます。クリックすると `lesson_actions_demo.js` のシーケンスを開始します。 |
-| 通常シーケンス実行中 | `Stop` と表示されます。クリックすると実行中の `lesson_actions.js` シーケンスを途中停止します。 | 無効化され、クリックできません。 |
-| デモシーケンス実行中 | `Stop Demo` と表示されます。クリックすると実行中の `lesson_actions_demo.js` シーケンスを途中停止します。 | 無効化され、クリックできません。 |
+| 状態 | `Start Action` ボタン | `Demo(Full)` ボタン | `Demo(Short)` ボタン |
+| --- | --- | --- | --- |
+| 未実行 | `Start Action` と表示されます。クリックすると `lesson_actions.js` のシーケンスを開始します。 | `Demo(Full)` と表示されます。クリックすると `lesson_actions_demo.js` のシーケンスを開始します。 | `Demo(Short)` と表示されます。クリックすると `lesson_actions_demo_short.js` のシーケンスを開始します。 |
+| 通常シーケンス実行中 | `Stop` と表示されます。クリックすると実行中の `lesson_actions.js` シーケンスを途中停止します。 | 無効化され、クリックできません。 | 無効化され、クリックできません。 |
+| デモシーケンス実行中 | `Stop Demo` と表示されます。クリックすると実行中のデモシーケンスを途中停止します。 | 無効化され、クリックできません。 | 無効化され、クリックできません。 |
 
-途中停止した場合は、音声読み上げ、吹き出し、実行中アニメーション、エフェクトを停止し、キャラクターは `Standing Idle` に戻ります。その後、`Start Action` と `Demo` が再び受付状態になります。
+途中停止した場合は、音声読み上げ、吹き出し、実行中アニメーション、エフェクトを停止し、キャラクターは `Standing Idle` に戻ります。その後、`Start Action`、`Demo(Full)`、`Demo(Short)` が再び受付状態になります。
 
-`Start Action` と `Demo` の開始時には、それぞれの設定ファイルの `avatar` が先に反映されます。たとえば Demo 実行中にアバターを変更して途中停止したあとでも、次に `Start Action` を押すと `lesson_actions.js` の `avatar` に戻してから通常シーケンスを開始します。VRM がまだ読み込まれていない場合は、ボタンを押してもシーケンスは開始されず、コンソールに警告が出ます。
+`Start Action`、`Demo(Full)`、`Demo(Short)` の開始時には、それぞれの設定ファイルの `avatar` が先に反映されます。たとえば Demo 実行中にアバターを変更して途中停止したあとでも、次に `Start Action` を押すと `lesson_actions.js` の `avatar` に戻してから通常シーケンスを開始します。VRM がまだ読み込まれていない場合は、ボタンを押してもシーケンスは開始されず、コンソールに警告が出ます。
 
 スマホから LAN 内の Go Live サーバにアクセスする場合、HTTP では A-Frame/ブラウザ側が VR や端末センサーの利用に HTTPS を要求することがあります。通常表示だけなら `Cancel` で閉じて操作できますが、VR/センサー利用まで確認する場合は HTTPS 配信が必要です。
 
@@ -166,9 +168,9 @@ sequence: [
 
 未知の `type` が指定された場合は、コンソールに警告を出してそのステップをスキップします。
 
-### 5.4 `lesson_actions_demo.js`
+### 5.4 デモ用ファイル
 
-`lesson_actions_demo.js` は、画面左下の `Demo` ボタンで実行するデモ用シーケンスです。通常の `Start Action` で使う `lesson_actions.js` とは別に読み込まれます。
+`lesson_actions_demo.js` は、画面左下の `Demo(Full)` ボタンで実行するデモ用シーケンスです。通常の `Start Action` で使う `lesson_actions.js` とは別に読み込まれます。
 
 `lesson_actions_demo.js` では、通常用の `window.lessonActionSettings` ではなく、次のように `window.lessonActionDemoSettings` を使います。
 
@@ -183,7 +185,20 @@ window.lessonActionDemoSettings = {
 };
 ```
 
-設定できる `avatar`, `effectColor`, `sequence` の意味は `lesson_actions.js` と同じです。`Start Action` は `lesson_actions.js` を実行し、`Demo` は `lesson_actions_demo.js` を実行します。
+`lesson_actions_demo_short.js` は、`Demo(Short)` ボタンで実行する短縮デモ用シーケンスです。`lesson_actions_demo.js` と同じ形式で、グローバル設定名だけ `window.lessonActionDemoShortSettings` を使います。
+
+```js
+window.lessonActionDemoShortSettings = {
+	avatar: 2,
+	effectColor: '#60d8ff',
+	sequence: [
+		{ type: 'speak', message: '短いデモを開始します。', waitMode: 1 },
+		{ type: 'Greeting', durationMs: 3000 }
+	]
+};
+```
+
+設定できる `avatar`, `effectColor`, `sequence` の意味は `lesson_actions.js` と同じです。`Start Action` は `lesson_actions.js`、`Demo(Full)` は `lesson_actions_demo.js`、`Demo(Short)` は `lesson_actions_demo_short.js` を実行します。
 
 ## 6. アクション仕様
 
@@ -400,6 +415,8 @@ VRM ファイルをパスで直接指定する場合は、開発者向けの指�
 
 変更時には現在のアニメーションと吹き出しを停止し、新しい VRM の読み込み完了後に次のステップへ進みます。新しい VRM の読み込み中は、古いアバターを消さずに `Standing Idle` で表示し続けます。読み込みと初期化が完了した時点で、古いアバターを外して新しいアバターへ一度に差し替えます。
 
+次のアクションが `avatar` であることが分かっている場合は、現在のアクション実行中に対象 VRM の読み込み、パース、モデル正規化、描画準備を先読みします。先読みが完了していれば、`avatar` アクション本体では準備済みの VRM を使って切り替えます。
+
 アバター変更前のキャラクター本体の位置、向き、スケールは新しいアバターへ引き継がれます。姿勢は、対応する VRM ボーンの回転を引き継ぎます。
 
 アバター変更中はカメラ追従を一時停止し、読み込み完了後にカメラ位置と角度を変更前の状態へ戻します。その後、カメラ追従の内部ターゲットを新しいアバターの現在位置へ同期します。これにより、変更中にカメラがアバターの初期位置へ一瞬移動することを防ぎます。
@@ -427,7 +444,9 @@ VRM ファイルをパスで直接指定する場合は、開発者向けの指�
 
 ### 10.1 VRMA 読み込み
 
-VRMA ファイルは `assets/vrma/` から必要になったタイミングで読み込まれます。一度読み込んだモーションはキャッシュされ、同じ VRM の読み込み中は再利用されます。アバター変更などで VRM を再読み込みすると、モーションキャッシュも初期化されます。
+VRMA ファイルは `assets/vrma/` から読み込まれます。一度読み込んだモーションはキャッシュされ、同じ VRM の読み込み中は再利用されます。アバター変更などで VRM を再読み込みすると、モーションキャッシュも初期化されます。
+
+シーケンス実行中は、現在のアクションを再生しながら、次のアクションで必要になる VRMA をバックグラウンドで先読みします。たとえば次が `Greeting` なら `Greeting.vrma`、次が `speak` かつ `waitMode: 1` なら `Talking.vrma`、次が基本アクションで開始姿勢に待機姿勢が必要な場合は `Standing Idle.vrma` を準備します。
 
 読み込みに失敗した場合はコンソールにエラーを出し、そのアニメーションステップを完了扱いにして次へ進みます。
 
@@ -487,6 +506,26 @@ VRMA から Three.js の `AnimationClip` を作るときは、VRM の身長と�
 
 VRM の読み込み直後、アバター変更後、シーケンス終了後には、待機モーションが再開されます。
 
+### 10.7 次アクションの先読みと描画準備
+
+シーケンス実行中は、現在のアクションを再生しながら、次の最大 `2` ステップに必要な素材と描画準備をバックグラウンドで進めます。これにより、アクションの切り替わりで VRMA、VRM、エフェクト生成の待ち時間が目立ちにくくなります。
+
+先読み対象は次の通りです。
+
+| 対象 | 準備内容 |
+| --- | --- |
+| VRMA アニメーション | `assets/vrma/` から対象 VRMA を読み込み、VRM 用の `AnimationClip` に変換してキャッシュします。 |
+| `speak` | `waitMode: 1` の場合に `Talking.vrma` を先読みします。 |
+| 基本アクションの開始姿勢 | 必要に応じて `Standing Idle.vrma` を先読みします。 |
+| `effect0`, `effect1`, `effect2` | A-Frame 要素を非表示で生成し、`loaded` 待ち、数フレーム待ち、`renderer.compile()` による描画準備を行います。 |
+| `avatar` | 対象 VRM を読み込み、パース、VRM0 向き補正、モデル正規化、描画準備を行います。 |
+
+エフェクトは、先読み中は非表示のまま保持されます。実際にエフェクトアクションへ到達した時点で `lesson-effect-start` イベントを発火し、A-Frame のアニメーションを開始します。エフェクトの `durationMs` は、この開始イベントを出す直前から計測します。そのため、初回エフェクトで A-Frame 要素の初期化に時間がかかっても、表示時間が短く削られにくくなります。
+
+`avatar` の先読みは、旧アバター用に変換した VRMA を新アバターへ誤って使わないよう、アバター変更を境界として扱います。`avatar` より後ろの VRMA は、新しい VRM の読み込み完了後に先読みします。
+
+`Stop` または `Stop Demo` で途中停止した場合は、実行中エフェクトだけでなく、先読み済みで未使用のエフェクト要素も削除します。
+
 ## 11. 姿勢補正
 
 アバター読み込み直後やシーケンス終了後には、腕を自然に下げる補正が `1000ms` かけて実行されます。
@@ -502,6 +541,7 @@ VRM の読み込み直後、アバター変更後、シーケンス終了後に�
 | schema | `src` 文字列を受け取ります。 |
 | 初期アバター反映 | 初回読み込み時だけ `lessonActionSettings.avatar` を優先して `src` を同期します。 |
 | `src` 変更 | `vrm-model` の `src` が変わると VRM を再読み込みします。 |
+| 先読み済み VRM | 対象 `src` が先読み済みの場合は、読み込み済みの VRM を使って切り替えます。 |
 | `#asset` 参照 | `src` が `#id` の場合、該当要素の `src` 属性を解決します。 |
 | モデル正規化 | 読み込んだモデルを高さ `1.6` 相当にスケールし、足元が地面に来るように位置補正します。 |
 | カリング | モデル配下の `frustumCulled` を `false` にし、判定ズレで消えにくくします。 |
@@ -512,17 +552,20 @@ VRM の読み込み直後、アバター変更後、シーケンス終了後に�
 
 ## 13. 実行フロー
 
-1. `index.html` が外部ライブラリ、`lesson_actions.js`、`lesson_actions_demo.js`、`main.js` を読み込みます。
+1. `index.html` が外部ライブラリ、`lesson_actions.js`、`lesson_actions_demo.js`、`lesson_actions_demo_short.js`、`main.js` を読み込みます。
 2. A-Frame が `vrm-model` コンポーネントを初期化します。
 3. `main.js` が `lessonActionSettings.avatar` を読み取り、対象 VRM を読み込みます。
 4. VRM 読み込み後、モデルを高さ `1.6` 相当に正規化し、シーンへ追加します。
 5. アクション未実行時は腕補正と待機モーションを開始します。
 6. `Start Action` ボタンが押されると、`lessonActionSettings.avatar` を反映してから `lessonActionSettings.sequence` が正規化されます。
-7. `Demo` ボタンが押されると、`lessonActionDemoSettings.avatar` を反映してから `lessonActionDemoSettings.sequence` が正規化されます。
-8. 各ステップを順番に実行します。
-9. 各ステップ終了時にポーズ補間を行い、次のステップへ進みます。
-10. 最後まで終わるとアニメーションを停止し、カメラを見やすい位置へ戻し、待機モーションへ戻ります。
-11. `Stop` または `Stop Demo` が押された場合は、実行中のステップを中断し、音声、吹き出し、アニメーション、エフェクトを停止して待機モーションへ戻ります。
+7. `Demo(Full)` ボタンが押されると、`lessonActionDemoSettings.avatar` を反映してから `lessonActionDemoSettings.sequence` が正規化されます。
+8. `Demo(Short)` ボタンが押されると、`lessonActionDemoShortSettings.avatar` を反映してから `lessonActionDemoShortSettings.sequence` が正規化されます。
+9. 最初のステップ開始前に、先頭付近のステップで必要な VRMA、エフェクト、VRM を先読みします。
+10. 各ステップを順番に実行します。
+11. 各ステップの実行中に、次の最大 `2` ステップで必要な素材と描画準備をバックグラウンドで進めます。
+12. 各ステップ終了時にポーズ補間を行い、次のステップへ進みます。
+13. 最後まで終わるとアニメーションを停止し、カメラを見やすい位置へ戻し、待機モーションへ戻ります。
+14. `Stop` または `Stop Demo` が押された場合は、実行中のステップを中断し、音声、吹き出し、アニメーション、エフェクト、未使用の先読み済みエフェクトを停止または削除して待機モーションへ戻ります。
 
 ## 14. 動作確認観点
 
@@ -530,13 +573,14 @@ VRM の読み込み直後、アバター変更後、シーケンス終了後に�
 
 | 確認項目 | 期待結果 |
 | --- | --- |
-| ページ表示 | ブラウザに 3D 空間、統計表示、`Start Action` ボタン、`Demo` ボタンが表示される。 |
+| ページ表示 | ブラウザに 3D 空間、統計表示、`Start Action` ボタン、`Demo(Full)` ボタン、`Demo(Short)` ボタンが表示される。 |
 | アバター表示 | `lesson_actions.js` の `avatar` に対応する VRM が表示される。 |
 | 開始ボタン | VRM 読み込み後に `Start Action` をクリックすると `lesson_actions.js` の `sequence` の最初の動作が始まり、ボタン表示が `Stop` に変わる。 |
 | 停止ボタン | 通常シーケンス実行中に `Stop` をクリックすると途中停止し、キャラクターが `Standing Idle` に戻り、ボタン表示が `Start Action` に戻る。 |
-| Demoボタン | 未実行時に `Demo` をクリックすると `lesson_actions_demo.js` の `sequence` が始まり、`Demo` ボタンが無効化され、`Start Action` ボタン表示が `Stop Demo` に変わる。 |
-| Demo停止 | デモ実行中に `Stop Demo` をクリックすると途中停止し、キャラクターが `Standing Idle` に戻り、`Demo` ボタンが有効化され、ボタン表示が `Start Action` に戻る。 |
-| ボタン排他 | 通常シーケンス実行中もデモシーケンス実行中も、`Demo` ボタンは無効化される。 |
+| Demo(Full)ボタン | 未実行時に `Demo(Full)` をクリックすると `lesson_actions_demo.js` の `sequence` が始まり、`Demo(Full)` ボタンが無効化され、`Start Action` ボタン表示が `Stop Demo` に変わる。 |
+| Demo(Short)ボタン | 未実行時に `Demo(Short)` をクリックすると `lesson_actions_demo_short.js` の `sequence` が始まり、`Demo(Short)` ボタンが無効化され、`Start Action` ボタン表示が `Stop Demo` に変わる。 |
+| Demo停止 | デモ実行中に `Stop Demo` をクリックすると途中停止し、キャラクターが `Standing Idle` に戻り、`Demo(Full)` ボタンと `Demo(Short)` ボタンが有効化され、ボタン表示が `Start Action` に戻る。 |
+| ボタン排他 | 通常シーケンス実行中もデモシーケンス実行中も、`Demo(Full)` ボタンと `Demo(Short)` ボタンは無効化される。 |
 | 基本動作 | `bow`, `wait`, `effect0`, `effect1`, `effect2`, `avatar` が指定通りに完了する。 |
 | セリフ | PCブラウザでは吹き出しが表示され、日本語音声が再生される。Web Speech API 非対応環境では音声なしで文字表示後に次へ進む。 |
 | スマホ音声 | スマホブラウザでは Web Speech API を使用せず、音声なしで吹き出し表示後に次へ進む。 |
@@ -544,6 +588,7 @@ VRM の読み込み直後、アバター変更後、シーケンス終了後に�
 | VRMA時間指定 | 非移動モーションも `durationMs` で短縮または繰り返しできる。ただし `Show Body`, `Greeting`, `Shoot`, `Model Pose`, `Jump`, `Cross Jumps`, `Squat`, `Backflip`, `Cartwheel`, `Combo Punch`, `Mma Kick`, `Golf Drive`, `Left Turn`, `Right Turn`, `Spin once`, `Spin twice` は、ちらつき防止のため `durationMs` を指定しない。`Peace Sign` は省略時 `durationMs: 5000` で再生される。 |
 | 移動 | `Walking` / `Slow Run` / `walkForward` / `walkBack` の `speed` と `turnAngle` が反映される。 |
 | アバター変更 | `avatar` アクションで別の VRM に切り替わり、次の動作へ進む。 |
+| 先読み | 現在のアクション中に、次の VRMA、エフェクト、アバター変更用 VRM がバックグラウンドで準備され、切り替わり時の待ち時間が目立ちにくい。 |
 | カメラ | 再生中はキャラクターを追い、終了後も見やすい位置へ戻る。 |
 | カメラ手動操作 | 再生中にマウス、タッチ、キーボードでカメラ操作できる。操作中は手動操作が優先され、操作停止後に自動追従へ滑らかに戻る。 |
 | エフェクト | `effect0`, `effect1`, `effect2` の色と表示時間が反映される。 |
